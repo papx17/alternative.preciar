@@ -1,0 +1,447 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  USER
+  BUSINESS_OWNER
+  ADMIN
+}
+
+enum AuthProvider {
+  DEMO
+  EMAIL
+  GOOGLE
+  FACEBOOK
+  APPLE
+}
+
+enum PriceReportStatus {
+  ACTIVE
+  OUT_OF_STOCK
+  PAUSED
+  EXPIRED
+}
+
+enum PriceBadgeType {
+  NONE
+  VERIFIED
+  LOWEST
+  ENDS_TODAY
+}
+
+enum AlertType {
+  PRICE_DROP
+  STOCK
+}
+
+enum PromotionType {
+  COMBO
+  DISCOUNT
+}
+
+enum MissionActionType {
+  PUBLISH_PRICE
+  DISTINCT_STORES
+  CONFIRM_PRICES
+  REPLY_COMMENTS
+}
+
+enum ChatSenderRole {
+  CUSTOMER
+  BUSINESS
+}
+
+model User {
+  id             String   @id @default(uuid())
+  displayName    String
+  initials       String
+  email          String?  @unique
+  avatarUrl      String?
+  city           String   @default("Ciudad Principal")
+  neighborhood   String?
+  role           UserRole @default(USER)
+  level          Int      @default(1)
+  points         Int      @default(0)
+  streakDays     Int      @default(0)
+  estimatedSaved Decimal  @default(0) @db.Decimal(10, 2)
+  locale         String   @default("es")
+  currencyCode   String   @default("USD")
+  isDemo         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  authIdentities     AuthIdentity[]
+  deviceTokens       DeviceToken[]
+  ownedBusinesses    Business[]
+  priceReports       PriceReport[]
+  priceConfirmations PriceConfirmation[]
+  savedReports       SavedPriceReport[]
+  comments           Comment[]
+  commentLikes       CommentLike[]
+  businessReviews    BusinessReview[]
+  priceAlerts        PriceAlert[]
+  favoriteBusinesses FavoriteBusiness[]
+  userMissions       UserMission[]
+  customerChats      ChatConversation[] @relation("CustomerChats")
+  sentMessages       ChatMessage[]
+
+  @@index([isDemo])
+}
+
+// Prepared for Phase 3+ (Social Login Google/Facebook/Apple & Registration)
+model AuthIdentity {
+  id             String       @id @default(uuid())
+  userId         String
+  provider       AuthProvider
+  providerUserId String
+  passwordHash   String?
+  createdAt      DateTime     @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+// Prepared for Phase 3+ (Firebase Cloud Messaging)
+model DeviceToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  platform  String // ios | android | web
+  locale    String   @default("es")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Category {
+  id        String  @id @default(uuid())
+  slug      String  @unique // mercancia, viveres, servicios, productos, repuestos, comida
+  name      String
+  icon      String?
+  sortOrder Int     @default(0)
+
+  products   Product[]
+  businesses Business[]
+}
+
+model Business {
+  id                    String   @id @default(uuid())
+  name                  String
+  slug                  String   @unique
+  description           String?
+  categoryId            String?
+  city                  String
+  neighborhood          String?
+  address               String?
+  isOnline              Boolean  @default(false)
+  isVerified            Boolean  @default(false)
+  avatarUrl             String?
+  bannerUrl             String?
+  coverUrl              String?
+  taxId                 String?
+  scheduleLabel         String?
+  latitude              Float?
+  longitude             Float?
+  radiusKm              Int       @default(3)
+  allowsChat            Boolean   @default(true)
+  activeBoostPlan       String?
+  boostExpiresAt        DateTime?
+  hasDelivery           Boolean   @default(false)
+  freeDeliveryAlways    Boolean   @default(false)
+  freeDeliveryThreshold Decimal?  @db.Decimal(10, 2)
+  deliveryFee           Decimal?  @db.Decimal(10, 2)
+  responseTimeLabel     String?
+  ratingAvg             Decimal   @default(0) @db.Decimal(3, 2)
+  reviewCount           Int       @default(0)
+  ownerId               String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  category          Category?          @relation(fields: [categoryId], references: [id])
+  owner             User?              @relation(fields: [ownerId], references: [id])
+  priceReports      PriceReport[]
+  reviews           BusinessReview[]
+  priceAlerts       PriceAlert[]
+  favoritedBy       FavoriteBusiness[]
+  promotions        Promotion[]
+  chatConversations ChatConversation[]
+
+  @@index([city])
+  @@index([ratingAvg(sort: Desc)])
+  @@index([reviewCount(sort: Desc)])
+  @@index([categoryId])
+}
+
+model Product {
+  id             String   @id @default(uuid())
+  name           String
+  normalizedName String
+  brand          String?
+  barcode        String?  @unique
+  unitLabel      String? // Ej. "1L", "45 lavados", "500g"
+  imageUrl       String?
+  categoryId     String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  category          Category           @relation(fields: [categoryId], references: [id])
+  priceReports      PriceReport[]
+  priceAlerts       PriceAlert[]
+  promotionItems    PromotionItem[]
+  chatConversations ChatConversation[]
+
+  @@index([normalizedName])
+  @@index([categoryId])
+}
+
+model PriceReport {
+  id                 String            @id @default(uuid())
+  productId          String
+  businessId         String
+  authorId           String
+  price              Decimal           @db.Decimal(10, 2)
+  previousPrice      Decimal?          @db.Decimal(10, 2)
+  currencyCode       String            @default("USD")
+  discountPercent    Int?
+  proofImageUrl      String?
+  notes              String?
+  status             PriceReportStatus @default(ACTIVE)
+  badgeType          PriceBadgeType    @default(NONE)
+  confirmationsCount Int               @default(0)
+  commentsCount      Int               @default(0)
+  expiresAt          DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  product       Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  business      Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  author        User                @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  confirmations PriceConfirmation[]
+  savedBy       SavedPriceReport[]
+  comments      Comment[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([productId, price])
+  @@index([businessId])
+  @@index([authorId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model PriceConfirmation {
+  id            String   @id @default(uuid())
+  priceReportId String
+  userId        String
+  createdAt     DateTime @default(now())
+
+  priceReport PriceReport @relation(fields: [priceReportId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([priceReportId, userId])
+}
+
+model SavedPriceReport {
+  id            String   @id @default(uuid())
+  priceReportId String
+  userId        String
+  createdAt     DateTime @default(now())
+
+  priceReport PriceReport @relation(fields: [priceReportId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([priceReportId, userId])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model Comment {
+  id            String   @id @default(uuid())
+  priceReportId String
+  authorId      String
+  parentId      String?
+  body          String
+  likesCount    Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  priceReport PriceReport   @relation(fields: [priceReportId], references: [id], onDelete: Cascade)
+  author      User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent      Comment?      @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies     Comment[]     @relation("CommentReplies")
+  likes       CommentLike[]
+
+  @@index([priceReportId, createdAt(sort: Desc)])
+  @@index([authorId, createdAt(sort: Desc)])
+  @@index([parentId])
+}
+
+model CommentLike {
+  id        String   @id @default(uuid())
+  commentId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+}
+
+model BusinessReview {
+  id                 String   @id @default(uuid())
+  businessId         String
+  authorId           String
+  rating             Int // 1..5
+  comment            String
+  isVerifiedPurchase Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt(sort: Desc)])
+}
+
+model PriceAlert {
+  id           String    @id @default(uuid())
+  userId       String
+  productId    String?
+  productName  String
+  businessId   String?
+  alertType    AlertType @default(PRICE_DROP)
+  targetPrice  Decimal?  @db.Decimal(10, 2)
+  currentPrice Decimal?  @db.Decimal(10, 2)
+  statusText   String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+model FavoriteBusiness {
+  id                 String   @id @default(uuid())
+  userId             String
+  businessId         String
+  notifyOffers       Boolean  @default(true)
+  notifyStockRaffles Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([userId])
+}
+
+model Promotion {
+  id                String        @id @default(uuid())
+  businessId        String
+  title             String
+  description       String
+  promoType         PromotionType @default(COMBO)
+  originalPrice     Decimal       @db.Decimal(10, 2)
+  finalPrice        Decimal       @db.Decimal(10, 2)
+  discountPercent   Int           @default(0)
+  rafflePrize       String?
+  raffleTicketLabel String?
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  items    PromotionItem[]
+
+  @@index([businessId, createdAt(sort: Desc)])
+  @@index([isActive, createdAt(sort: Desc)])
+}
+
+model PromotionItem {
+  id          String @id @default(uuid())
+  promotionId String
+  productId   String
+  quantity    Int    @default(1)
+
+  promotion Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, productId])
+}
+
+model Mission {
+  id           String            @id @default(uuid())
+  slug         String            @unique
+  title        String
+  description  String
+  pointsReward Int
+  targetCount  Int
+  actionType   MissionActionType
+  actionRoute  String
+  sortOrder    Int               @default(0)
+
+  userMissions UserMission[]
+}
+
+model UserMission {
+  id          String    @id @default(uuid())
+  userId      String
+  missionId   String
+  progress    Int       @default(0)
+  completedAt DateTime?
+  claimedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mission Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, missionId])
+  @@index([userId])
+}
+
+model ChatConversation {
+  id            String   @id @default(uuid())
+  businessId    String
+  customerId    String
+  productId     String?
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  business Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer User          @relation("CustomerChats", fields: [customerId], references: [id], onDelete: Cascade)
+  product  Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  messages ChatMessage[]
+
+  @@unique([businessId, customerId])
+  @@index([businessId, lastMessageAt(sort: Desc)])
+  @@index([customerId, lastMessageAt(sort: Desc)])
+}
+
+model ChatMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  senderId       String
+  senderRole     ChatSenderRole
+  body           String
+  isRead         Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt(sort: Asc)])
+}
