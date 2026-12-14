@@ -32,10 +32,11 @@ describe('AuthService', () => {
       findUnique: jest.Mock;
       create: jest.Mock;
     };
-    authIdentity: { create: jest.Mock };
+    authIdentity: { create: jest.Mock; findUnique: jest.Mock };
     priceReport: { count: jest.Mock };
     comment: { count: jest.Mock };
     savedPriceReport: { count: jest.Mock };
+    $transaction: jest.Mock;
   };
   let jwtMock: { signAsync: jest.Mock };
   let configMock: { get: jest.Mock };
@@ -49,10 +50,13 @@ describe('AuthService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
       },
-      authIdentity: { create: jest.fn() },
+      authIdentity: { create: jest.fn(), findUnique: jest.fn() },
       priceReport: { count: jest.fn() },
       comment: { count: jest.fn() },
       savedPriceReport: { count: jest.fn() },
+      $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb(prismaMock),
+      ),
     };
     jwtMock = {
       signAsync: jest.fn().mockResolvedValue('signed-jwt-token'),
@@ -152,5 +156,79 @@ describe('AuthService', () => {
     });
     expect(typeof me.estimatedSaved).toBe('number');
     expect(typeof me.stats.estimatedSaved).toBe('number');
+  });
+
+  it('registers an email/password account and verifies login with scrypt hash', async () => {
+    const registeredUser = {
+      ...sampleUser,
+      id: '22222222-2222-4222-8222-222222222301',
+      displayName: 'María González',
+      initials: 'MG',
+      email: 'maria@ejemplo.com',
+      isDemo: false,
+    };
+    let storedHash = '';
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.authIdentity.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.create.mockResolvedValue(registeredUser);
+    prismaMock.authIdentity.create.mockImplementation(
+      async ({ data }: { data: { passwordHash: string } }) => {
+        storedHash = data.passwordHash;
+        return data;
+      },
+    );
+
+    const reg = await service.register({
+      displayName: 'María González',
+      email: 'maria@ejemplo.com',
+      password: 'MiClaveSegura123',
+      locale: 'es',
+    });
+
+    expect(reg.user.isDemo).toBe(false);
+    expect(storedHash.startsWith('scrypt$')).toBe(true);
+
+    prismaMock.authIdentity.findUnique.mockResolvedValueOnce({
+      passwordHash: storedHash,
+      user: registeredUser,
+    });
+    const logged = await service.login({
+      email: 'maria@ejemplo.com',
+      password: 'MiClaveSegura123',
+    });
+    expect(logged.accessToken).toBe('signed-jwt-token');
+    expect(logged.user.id).toBe(registeredUser.id);
+  });
+
+  it('signs in or links via social provider (Google/Facebook/Apple)', async () => {
+    const socialUser = {
+      ...sampleUser,
+      id: '22222222-2222-4222-8222-222222222302',
+      displayName: 'Carlos Gómez',
+      initials: 'CG',
+      email: 'carlos@gmail.com',
+      isDemo: false,
+    };
+    prismaMock.authIdentity.findUnique.mockResolvedValue(null);
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.create.mockResolvedValue(socialUser);
+    prismaMock.authIdentity.create.mockResolvedValue({});
+
+    const res = await service.socialLogin({
+      provider: 'GOOGLE',
+      email: 'carlos@gmail.com',
+      displayName: 'Carlos Gómez',
+    });
+
+    expect(res.accessToken).toBe('signed-jwt-token');
+    expect(res.user.email).toBe('carlos@gmail.com');
+    expect(prismaMock.authIdentity.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          provider: 'GOOGLE',
+          providerUserId: 'carlos@gmail.com',
+        }),
+      }),
+    );
   });
 });

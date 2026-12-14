@@ -9,6 +9,7 @@ import { CommentsModule } from './comments/comments.module';
 import { FavoritesModule } from './favorites/favorites.module';
 import { HealthModule } from './health/health.module';
 import { MissionsModule } from './missions/missions.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PriceReportsModule } from './price-reports/price-reports.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
@@ -35,6 +36,7 @@ import { UsersModule } from './users/users.module';
     FavoritesModule,
     PromotionsModule,
     MissionsModule,
+    NotificationsModule,
     ChatModule,
   ],
 })

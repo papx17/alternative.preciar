@@ -18,6 +18,7 @@ import {
 } from '../common/utils/serializers.util';
 import { isUuid, normalizeText } from '../common/utils/text.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   ProductComparisonItem,
   ProductsService,
@@ -193,6 +194,7 @@ export class PriceReportsService {
     private readonly businessesService: BusinessesService,
     private readonly commentsService: CommentsService,
     @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async findAll(
@@ -526,8 +528,9 @@ export class PriceReportsService {
       });
     });
 
+    let created: PriceFeedItem;
     try {
-      return await executeCreateTx();
+      created = await executeCreateTx();
     } catch (error) {
       if (
         dto.newBusiness &&
@@ -535,10 +538,27 @@ export class PriceReportsService {
         error.code === 'P2002'
       ) {
         const fallbackSuffix = `${Date.now().toString(36).slice(-5)}-${Math.random().toString(36).slice(2, 6)}`;
-        return executeCreateTx(fallbackSuffix);
+        created = await executeCreateTx(fallbackSuffix);
+      } else {
+        throw error;
       }
-      throw error;
     }
+
+    if (this.notificationsService) {
+      void this.notificationsService
+        .notifyPriceAlertMatches({
+          productId: created.product.id,
+          productName: created.product.name,
+          businessId: created.business.id,
+          businessName: created.business.name,
+          price: created.price,
+          currencyCode: created.currencyCode,
+          authorId: userId,
+        })
+        .catch(() => {});
+    }
+
+    return created;
   }
 
   async toggleConfirm(
