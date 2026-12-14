@@ -5,7 +5,7 @@ services:
     plan: free
     rootDir: .
     buildCommand: npm ci && npx prisma generate && npm run build
-    startCommand: npx prisma migrate deploy && npm run start:prod
+    startCommand: npx prisma db push --skip-generate && npm run start:prod
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
@@ -14,6 +14,8 @@ services:
         value: "3001"
       - key: DEFAULT_CURRENCY
         value: USD
+      - key: SUPABASE_URL
+        value: https://wcylcfecozhdbhclpqpu.supabase.co
       - key: SUPABASE_STORAGE_BUCKET
         value: preciar-media
       - key: DATABASE_URL
@@ -25,8 +27,6 @@ services:
       - key: JWT_EXPIRES_IN
         value: 7d
       - key: CORS_ORIGINS
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
+        value: "*"
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
