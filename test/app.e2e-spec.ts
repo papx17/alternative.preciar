@@ -178,6 +178,14 @@ function createStatefulPrismaMock() {
   ];
 
   let dbHealthy = true;
+  const mediaAssets: Array<{
+    id: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    data: Uint8Array;
+    createdAt: Date;
+  }> = [];
 
   return {
     setDbHealthy: (value: boolean) => {
@@ -245,6 +253,28 @@ function createStatefulPrismaMock() {
       findMany: jest.fn().mockImplementation(async ({ where }: { where?: { userId?: string } }) =>
         savedReports.filter((s) => !where?.userId || s.userId === where.userId),
       ),
+    },
+    mediaAsset: {
+      create: jest.fn().mockImplementation(
+        async ({
+          data,
+        }: {
+          data: {
+            id: string;
+            filename: string;
+            mimeType: string;
+            sizeBytes: number;
+            data: Uint8Array;
+          };
+        }) => {
+          const row = { ...data, createdAt: new Date() };
+          mediaAssets.push(row);
+          return row;
+        },
+      ),
+      findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+        return mediaAssets.find((m) => m.id === where.id) ?? null;
+      }),
     },
   };
 }
@@ -462,5 +492,20 @@ describe('Preciar API M1 (e2e)', () => {
       .get(uploadRes.body.url)
       .expect(200);
     expect(Buffer.compare(staticRes.body, PNG_BUFFER)).toBe(0);
+
+    const blobRes = await request(app.getHttpServer())
+      .post('/api/v1/uploads/blob')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        data: `data:image/png;base64,${PNG_BUFFER.toString('base64')}`,
+        filename: 'blob-proof.png',
+      })
+      .expect(201);
+
+    expect(blobRes.body.url).toMatch(/^\/uploads\/.+\.png$/);
+    const apiBlobGetRes = await request(app.getHttpServer())
+      .get(`/api/v1${blobRes.body.url}`)
+      .expect(200);
+    expect(Buffer.compare(apiBlobGetRes.body, PNG_BUFFER)).toBe(0);
   });
 });

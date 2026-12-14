@@ -445,3 +445,14 @@ model ChatMessage {
 
   @@index([conversationId, createdAt(sort: Asc)])
 }
+
+model MediaAsset {
+  id        String   @id @default(uuid())
+  filename  String
+  mimeType  String
+  sizeBytes Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
+}

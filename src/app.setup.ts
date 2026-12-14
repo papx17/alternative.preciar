@@ -2,8 +2,10 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { NextFunction, Request, Response } from 'express';
 import * as fs from 'fs';
 import { resolveUploadsDir } from './common/utils/uploads-path.util';
+import { UploadsService } from './uploads/uploads.service';
 
 export interface AppSetupResult {
   corsOrigins: string[] | boolean;
@@ -25,6 +27,8 @@ export function parseCorsOrigins(raw?: string): string[] | boolean {
 }
 
 export function configureApp(app: NestExpressApplication): AppSetupResult {
+  app.useBodyParser('json', { limit: '10mb' });
+  app.useBodyParser('urlencoded', { limit: '10mb', extended: true });
   app.setGlobalPrefix('api/v1');
 
   app.useGlobalPipes(
@@ -42,6 +46,31 @@ export function configureApp(app: NestExpressApplication): AppSetupResult {
     origin: corsOrigins,
     credentials: true,
   });
+
+  const uploadsService = app.get(UploadsService);
+  const httpServer = app.getHttpAdapter().getInstance();
+  httpServer.get(
+    '/uploads/:key',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const key = Array.isArray(req.params.key)
+          ? req.params.key[0]
+          : req.params.key;
+        const media = key ? await uploadsService.findMediaByKey(key) : null;
+        if (!media) {
+          next();
+          return;
+        }
+        res.setHeader('Content-Type', media.mimeType);
+        res.setHeader('Content-Length', String(media.sizeBytes));
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.send(media.data);
+      } catch {
+        next();
+      }
+    },
+  );
 
   const uploadsDir = resolveUploadsDir();
   fs.mkdirSync(uploadsDir, { recursive: true });
