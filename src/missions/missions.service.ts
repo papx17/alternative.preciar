@@ -1,19 +1,25 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
+interface ActionCounts {
+  reportsCount: number;
+  distinctStoresCount: number;
+  confirmationsCount: number;
+  repliesCount: number;
+}
+
 @Injectable()
 export class MissionsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listForUser(userId: string) {
-    const [user, missions, userMissions, reportsCount, confirmationsCount, repliesCount, distinctStores] =
+  private async getActionCounts(userId: string): Promise<ActionCounts> {
+    const [reportsCount, confirmationsCount, repliesCount, distinctStores] =
       await Promise.all([
-        this.prisma.user.findUnique({ where: { id: userId } }),
-        this.prisma.mission.findMany({ orderBy: { sortOrder: 'asc' } }),
-        this.prisma.userMission.findMany({ where: { userId } }),
         this.prisma.priceReport.count({ where: { authorId: userId } }),
         this.prisma.priceConfirmation.count({ where: { userId } }),
-        this.prisma.comment.count({ where: { authorId: userId, parentId: { not: null } } }),
+        this.prisma.comment.count({
+          where: { authorId: userId, parentId: { not: null } },
+        }),
         this.prisma.priceReport.findMany({
           where: { authorId: userId },
           distinct: ['businessId'],
@@ -21,30 +27,97 @@ export class MissionsService {
         }),
       ]);
 
+    return {
+      reportsCount,
+      distinctStoresCount: distinctStores.length,
+      confirmationsCount,
+      repliesCount,
+    };
+  }
+
+  private computeProgressForAction(
+    actionType: string,
+    counts: ActionCounts,
+  ): number {
+    switch (actionType) {
+      case 'PUBLISH_PRICE':
+        return counts.reportsCount;
+      case 'DISTINCT_STORES':
+        return counts.distinctStoresCount;
+      case 'CONFIRM_PRICES':
+        return counts.confirmationsCount;
+      case 'REPLY_COMMENTS':
+        return counts.repliesCount;
+      default:
+        return 0;
+    }
+  }
+
+  async syncUserMissions(userId: string): Promise<void> {
+    const [missions, existingUserMissions, counts] = await Promise.all([
+      this.prisma.mission.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.prisma.userMission.findMany({ where: { userId } }),
+      this.getActionCounts(userId),
+    ]);
+
+    const umMap = new Map(existingUserMissions.map((um) => [um.missionId, um]));
+    const now = new Date();
+
+    for (const mission of missions) {
+      const existing = umMap.get(mission.id);
+      const live = this.computeProgressForAction(mission.actionType, counts);
+      const nextProgress = Math.min(
+        mission.targetCount,
+        Math.max(existing?.progress ?? 0, live),
+      );
+      const isCompleted = nextProgress >= mission.targetCount;
+
+      if (!existing && nextProgress === 0) {
+        continue;
+      }
+
+      if (
+        !existing ||
+        existing.progress !== nextProgress ||
+        (isCompleted && !existing.completedAt)
+      ) {
+        await this.prisma.userMission.upsert({
+          where: { userId_missionId: { userId, missionId: mission.id } },
+          update: {
+            progress: nextProgress,
+            ...(isCompleted && !existing?.completedAt
+              ? { completedAt: now }
+              : {}),
+          },
+          create: {
+            userId,
+            missionId: mission.id,
+            progress: nextProgress,
+            completedAt: isCompleted ? now : null,
+          },
+        });
+      }
+    }
+  }
+
+  async listForUser(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
+    await this.syncUserMissions(userId);
+
+    const [missions, userMissions] = await Promise.all([
+      this.prisma.mission.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.prisma.userMission.findMany({ where: { userId } }),
+    ]);
+
     const umMap = new Map(userMissions.map((um) => [um.missionId, um]));
-    const liveProgress = (actionType: string): number => {
-      switch (actionType) {
-        case 'PUBLISH_PRICE':
-          return Math.min(reportsCount, 1);
-        case 'DISTINCT_STORES':
-          return distinctStores.length;
-        case 'CONFIRM_PRICES':
-          return confirmationsCount;
-        case 'REPLY_COMMENTS':
-          return repliesCount;
-        default:
-          return 0;
-      }
-    };
 
     const items = missions.map((m) => {
       const um = umMap.get(m.id);
-      const rawProgress = Math.max(um?.progress ?? 0, liveProgress(m.actionType));
-      const progress = Math.min(rawProgress, m.targetCount);
+      const progress = Math.min(um?.progress ?? 0, m.targetCount);
       const isCompleted = progress >= m.targetCount;
       const isClaimed = Boolean(um?.claimedAt);
       return {
@@ -82,10 +155,14 @@ export class MissionsService {
   }
 
   async claim(userId: string, missionId: string) {
-    const mission = await this.prisma.mission.findUnique({ where: { id: missionId } });
+    const mission = await this.prisma.mission.findUnique({
+      where: { id: missionId },
+    });
     if (!mission) {
       throw new NotFoundException('Mission not found');
     }
+
+    await this.syncUserMissions(userId);
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.userMission.findUnique({
@@ -94,20 +171,19 @@ export class MissionsService {
       if (existing?.claimedAt) {
         throw new BadRequestException('Mission already claimed');
       }
+      const progress = existing?.progress ?? 0;
+      if (progress < mission.targetCount) {
+        throw new BadRequestException(
+          `Mission not completed yet (${progress}/${mission.targetCount})`,
+        );
+      }
 
       const now = new Date();
-      await tx.userMission.upsert({
+      await tx.userMission.update({
         where: { userId_missionId: { userId, missionId } },
-        update: {
+        data: {
           progress: mission.targetCount,
           completedAt: existing?.completedAt ?? now,
-          claimedAt: now,
-        },
-        create: {
-          userId,
-          missionId,
-          progress: mission.targetCount,
-          completedAt: now,
           claimedAt: now,
         },
       });

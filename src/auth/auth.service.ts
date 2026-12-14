@@ -68,6 +68,22 @@ export class AuthService {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
 
+  private deriveNameFromEmail(email?: string): string | undefined {
+    const local = email?.split('@')[0]?.trim();
+    if (!local) return undefined;
+    const words = local
+      .replace(/[._-]+/g, ' ')
+      .replace(/\d+/g, '')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length > 0);
+    if (words.length === 0) return undefined;
+    return words
+      .slice(0, 3)
+      .map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ');
+  }
+
   private hashPassword(password: string): string {
     const salt = randomBytes(16).toString('hex');
     const derived = scryptSync(password, salt, 64).toString('hex');
@@ -473,7 +489,8 @@ export class AuthService {
     const displayName =
       verified.displayName ||
       dto.displayName?.trim() ||
-      (email ? email.split('@')[0] : `Usuario ${dto.provider}`);
+      this.deriveNameFromEmail(email) ||
+      'Miembro Preciar';
     const defaultCurrency =
       this.configService.get<string>('DEFAULT_CURRENCY') || 'USD';
 

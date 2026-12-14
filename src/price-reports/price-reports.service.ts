@@ -18,6 +18,7 @@ import {
 } from '../common/utils/serializers.util';
 import { isUuid, normalizeText } from '../common/utils/text.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { MissionsService } from '../missions/missions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   ProductComparisonItem,
@@ -195,6 +196,7 @@ export class PriceReportsService {
     private readonly commentsService: CommentsService,
     @Optional() private readonly configService?: ConfigService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly missionsService?: MissionsService,
   ) {}
 
   async findAll(
@@ -558,6 +560,10 @@ export class PriceReportsService {
         .catch(() => {});
     }
 
+    if (this.missionsService) {
+      void this.missionsService.syncUserMissions(userId).catch(() => {});
+    }
+
     return created;
   }
 
@@ -565,7 +571,7 @@ export class PriceReportsService {
     id: string,
     userId: string,
   ): Promise<ToggleConfirmResponse> {
-    return this.runToggleWithRetry(() =>
+    const result = await this.runToggleWithRetry(() =>
       this.prisma.$transaction(async (tx) => {
         const report = await tx.priceReport.findUnique({
           where: { id },
@@ -658,6 +664,12 @@ export class PriceReportsService {
         };
       }),
     );
+
+    if (this.missionsService) {
+      void this.missionsService.syncUserMissions(userId).catch(() => {});
+    }
+
+    return result;
   }
 
   async toggleSave(id: string, userId: string): Promise<ToggleSaveResponse> {

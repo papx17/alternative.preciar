@@ -2,12 +2,14 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   AuthorSummary,
   serializeAuthorSummary,
 } from '../common/utils/serializers.util';
+import { MissionsService } from '../missions/missions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 
@@ -31,7 +33,10 @@ export interface ToggleCommentLikeResponse {
 
 @Injectable()
 export class CommentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly missionsService?: MissionsService,
+  ) {}
 
   async getCommentTree(
     priceReportId: string,
@@ -119,7 +124,7 @@ export class CommentsService {
     dto: CreateCommentDto,
     userId: string,
   ): Promise<CommentNode> {
-    return this.prisma.$transaction(async (tx) => {
+    const createdComment = await this.prisma.$transaction(async (tx) => {
       const report = await tx.priceReport.findUnique({
         where: { id: priceReportId },
         select: { id: true },
@@ -191,6 +196,12 @@ export class CommentsService {
         replies: [],
       };
     });
+
+    if (dto.parentId && this.missionsService) {
+      void this.missionsService.syncUserMissions(userId).catch(() => {});
+    }
+
+    return createdComment;
   }
 
   async toggleLike(
