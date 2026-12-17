@@ -1,0 +1,5 @@
+-- AlterEnum
+ALTER TYPE "AuthProvider" ADD VALUE IF NOT EXISTS 'GITHUB';
+
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isEmailVerified" BOOLEAN NOT NULL DEFAULT false;

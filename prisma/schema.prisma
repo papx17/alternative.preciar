@@ -18,6 +18,7 @@ enum AuthProvider {
   DEMO
   EMAIL
   GOOGLE
+  GITHUB
   FACEBOOK
   APPLE
 }
@@ -63,6 +64,7 @@ model User {
   displayName    String
   initials       String
   email          String?  @unique
+  isEmailVerified Boolean @default(false)
   avatarUrl      String?
   city           String   @default("Ciudad Principal")
   neighborhood   String?

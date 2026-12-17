@@ -14,6 +14,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   DemoUserSummary,
   JwtPayload,
+  OAuthProfilePayload,
+  OAuthProviderName,
   UserProfile,
   serializeUserProfile,
 } from './auth.types';
@@ -30,6 +32,7 @@ export interface DemoSessionResponse {
 export interface AuthProvidersStatus {
   emailPassword: boolean;
   google: { enabled: boolean; clientIdConfigured: boolean };
+  github: { enabled: boolean; clientIdConfigured: boolean };
   facebook: { enabled: boolean; appIdConfigured: boolean };
   apple: { enabled: boolean; clientIdConfigured: boolean };
 }
@@ -122,20 +125,27 @@ export class AuthService {
       google: {
         enabled: true,
         clientIdConfigured: Boolean(
-          this.configService.get<string>('GOOGLE_CLIENT_ID')?.trim(),
+          this.configService.get<string>('GOOGLE_CLIENT_ID')?.trim() &&
+            this.configService.get<string>('GOOGLE_CLIENT_SECRET')?.trim(),
+        ),
+      },
+      github: {
+        enabled: true,
+        clientIdConfigured: Boolean(
+          this.configService.get<string>('GITHUB_CLIENT_ID')?.trim() &&
+            this.configService.get<string>('GITHUB_CLIENT_SECRET')?.trim(),
         ),
       },
       facebook: {
         enabled: true,
         appIdConfigured: Boolean(
-          this.configService.get<string>('FACEBOOK_APP_ID')?.trim(),
+          this.configService.get<string>('FACEBOOK_APP_ID')?.trim() &&
+            this.configService.get<string>('FACEBOOK_APP_SECRET')?.trim(),
         ),
       },
       apple: {
-        enabled: true,
-        clientIdConfigured: Boolean(
-          this.configService.get<string>('APPLE_CLIENT_ID')?.trim(),
-        ),
+        enabled: false,
+        clientIdConfigured: false,
       },
     };
   }
@@ -450,15 +460,113 @@ export class AuthService {
     };
   }
 
-  private mapProviderEnum(provider: SocialProviderInput): AuthProvider {
+  private mapProviderEnum(
+    provider: SocialProviderInput | OAuthProviderName,
+  ): AuthProvider {
     switch (provider) {
       case 'GOOGLE':
         return AuthProvider.GOOGLE;
+      case 'GITHUB':
+        return AuthProvider.GITHUB;
       case 'FACEBOOK':
         return AuthProvider.FACEBOOK;
       case 'APPLE':
         return AuthProvider.APPLE;
     }
+  }
+
+  async handleOAuthCallback(
+    profile: OAuthProfilePayload,
+  ): Promise<DemoSessionResponse> {
+    const email = profile.email?.trim().toLowerCase();
+    if (!email) {
+      throw new BadRequestException('EMAIL_REQUIRED');
+    }
+
+    const providerEnum = this.mapProviderEnum(profile.provider);
+    const existingIdentity = await this.prisma.authIdentity.findUnique({
+      where: {
+        provider_providerUserId: {
+          provider: providerEnum,
+          providerUserId: profile.providerUserId,
+        },
+      },
+      include: { user: true },
+    });
+
+    if (existingIdentity) {
+      let currentUser = existingIdentity.user;
+      const shouldVerifyEmail =
+        !currentUser.isEmailVerified && Boolean(profile.isEmailVerified);
+      const shouldFillAvatar =
+        !currentUser.avatarUrl && Boolean(profile.avatarUrl);
+
+      if (shouldVerifyEmail || shouldFillAvatar) {
+        currentUser = await this.prisma.user.update({
+          where: { id: currentUser.id },
+          data: {
+            ...(shouldVerifyEmail ? { isEmailVerified: true } : {}),
+            ...(shouldFillAvatar ? { avatarUrl: profile.avatarUrl } : {}),
+          },
+        });
+      }
+
+      return this.issueSession(currentUser);
+    }
+
+    const displayName =
+      profile.displayName?.trim() ||
+      this.deriveNameFromEmail(email) ||
+      'Miembro Preciar';
+    const defaultCurrency =
+      this.configService.get<string>('DEFAULT_CURRENCY') || 'USD';
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      let targetUser = await tx.user.findUnique({ where: { email } });
+
+      if (!targetUser) {
+        targetUser = await tx.user.create({
+          data: {
+            displayName,
+            initials: this.buildInitials(displayName),
+            email,
+            isEmailVerified: Boolean(profile.isEmailVerified),
+            avatarUrl: profile.avatarUrl ?? null,
+            city: 'Ciudad Principal',
+            currencyCode: defaultCurrency,
+            locale: 'es',
+            isDemo: false,
+          },
+        });
+      } else if (
+        (!targetUser.isEmailVerified && profile.isEmailVerified) ||
+        (!targetUser.avatarUrl && profile.avatarUrl)
+      ) {
+        targetUser = await tx.user.update({
+          where: { id: targetUser.id },
+          data: {
+            ...(!targetUser.isEmailVerified && profile.isEmailVerified
+              ? { isEmailVerified: true }
+              : {}),
+            ...(!targetUser.avatarUrl && profile.avatarUrl
+              ? { avatarUrl: profile.avatarUrl }
+              : {}),
+          },
+        });
+      }
+
+      await tx.authIdentity.create({
+        data: {
+          userId: targetUser.id,
+          provider: providerEnum,
+          providerUserId: profile.providerUserId,
+        },
+      });
+
+      return targetUser;
+    });
+
+    return this.issueSession(user);
   }
 
   async socialLogin(dto: SocialLoginDto): Promise<DemoSessionResponse> {

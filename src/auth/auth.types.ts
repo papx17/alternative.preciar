@@ -26,6 +26,7 @@ export interface UserProfile {
   displayName: string;
   initials: string;
   email: string | null;
+  isEmailVerified: boolean;
   avatarUrl: string | null;
   city: string;
   neighborhood: string | null;
@@ -40,12 +41,24 @@ export interface UserProfile {
   updatedAt: Date;
 }
 
+export type OAuthProviderName = 'GOOGLE' | 'GITHUB' | 'FACEBOOK';
+
+export interface OAuthProfilePayload {
+  provider: OAuthProviderName;
+  providerUserId: string;
+  email?: string;
+  isEmailVerified?: boolean;
+  displayName?: string;
+  avatarUrl?: string;
+}
+
 export function serializeUserProfile(user: User): UserProfile {
   return {
     id: user.id,
     displayName: user.displayName,
     initials: user.initials,
     email: user.email,
+    isEmailVerified: user.isEmailVerified,
     avatarUrl: user.avatarUrl,
     city: user.city,
     neighborhood: user.neighborhood,

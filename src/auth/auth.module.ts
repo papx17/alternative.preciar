@@ -5,7 +5,16 @@ import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import {
+  FacebookOAuthGuard,
+  GithubOAuthGuard,
+  GoogleOAuthGuard,
+} from './guards/oauth.guards';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
+import { OAuthStateService } from './oauth-state.service';
+import { FacebookStrategy } from './strategies/facebook.strategy';
+import { GithubStrategy } from './strategies/github.strategy';
+import { GoogleStrategy } from './strategies/google.strategy';
 import { JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
@@ -28,7 +37,19 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, OptionalJwtAuthGuard],
+  providers: [
+    AuthService,
+    OAuthStateService,
+    JwtStrategy,
+    GoogleStrategy,
+    GithubStrategy,
+    FacebookStrategy,
+    JwtAuthGuard,
+    OptionalJwtAuthGuard,
+    GoogleOAuthGuard,
+    GithubOAuthGuard,
+    FacebookOAuthGuard,
+  ],
   exports: [AuthService, JwtAuthGuard, OptionalJwtAuthGuard, JwtModule],
 })
 export class AuthModule {}

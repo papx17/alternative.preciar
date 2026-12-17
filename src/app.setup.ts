@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
+import cookieParser from 'cookie-parser';
 import * as fs from 'fs';
 import { resolveUploadsDir } from './common/utils/uploads-path.util';
 import { UploadsService } from './uploads/uploads.service';
@@ -27,6 +28,7 @@ export function parseCorsOrigins(raw?: string): string[] | boolean {
 }
 
 export function configureApp(app: NestExpressApplication): AppSetupResult {
+  app.use(cookieParser());
   app.useBodyParser('json', { limit: '10mb' });
   app.useBodyParser('urlencoded', { limit: '10mb', extended: true });
   app.setGlobalPrefix('api/v1');

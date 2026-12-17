@@ -1,9 +1,10 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, UserRole } from '@prisma/client';
+import { AuthProvider, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
+import { OAuthStateService } from './oauth-state.service';
 
 describe('AuthService', () => {
   const sampleUser = {
@@ -11,6 +12,7 @@ describe('AuthService', () => {
     displayName: 'Laura M.',
     initials: 'LM',
     email: 'laura.demo@preciar.app',
+    isEmailVerified: false,
     avatarUrl: null,
     city: 'Madrid',
     neighborhood: 'Chamberí',
@@ -31,6 +33,7 @@ describe('AuthService', () => {
       findFirst: jest.Mock;
       findUnique: jest.Mock;
       create: jest.Mock;
+      update: jest.Mock;
     };
     authIdentity: { create: jest.Mock; findUnique: jest.Mock };
     priceReport: { count: jest.Mock };
@@ -49,6 +52,7 @@ describe('AuthService', () => {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
       },
       authIdentity: { create: jest.fn(), findUnique: jest.fn() },
       priceReport: { count: jest.fn() },
@@ -229,6 +233,131 @@ describe('AuthService', () => {
           providerUserId: 'carlos@gmail.com',
         }),
       }),
+    );
+  });
+
+  it('creates a new verified user via handleOAuthCallback', async () => {
+    const oauthUser = {
+      ...sampleUser,
+      id: '22222222-2222-4222-8222-222222222401',
+      displayName: 'Ana López',
+      initials: 'AL',
+      email: 'ana@gmail.com',
+      isEmailVerified: true,
+      avatarUrl: 'https://example.com/ana.jpg',
+      isDemo: false,
+    };
+    prismaMock.authIdentity.findUnique.mockResolvedValue(null);
+    prismaMock.user.findUnique.mockResolvedValue(null);
+    prismaMock.user.create.mockResolvedValue(oauthUser);
+    prismaMock.authIdentity.create.mockResolvedValue({});
+
+    const session = await service.handleOAuthCallback({
+      provider: 'GOOGLE',
+      providerUserId: 'google-sub-123',
+      email: 'ana@gmail.com',
+      isEmailVerified: true,
+      displayName: 'Ana López',
+      avatarUrl: 'https://example.com/ana.jpg',
+    });
+
+    expect(session.accessToken).toBe('signed-jwt-token');
+    expect(session.user.isEmailVerified).toBe(true);
+    expect(prismaMock.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          email: 'ana@gmail.com',
+          isEmailVerified: true,
+          isDemo: false,
+        }),
+      }),
+    );
+    expect(prismaMock.authIdentity.create).toHaveBeenCalledWith({
+      data: {
+        userId: oauthUser.id,
+        provider: AuthProvider.GOOGLE,
+        providerUserId: 'google-sub-123',
+      },
+    });
+  });
+
+  it('links GitHub OAuth to an existing Google user sharing the same email without duplicates', async () => {
+    const existingGoogleUser = {
+      ...sampleUser,
+      id: '22222222-2222-4222-8222-222222222402',
+      displayName: 'Ana López',
+      initials: 'AL',
+      email: 'ana@gmail.com',
+      isEmailVerified: true,
+      isDemo: false,
+    };
+    prismaMock.authIdentity.findUnique.mockResolvedValue(null);
+    prismaMock.user.findUnique.mockResolvedValue(existingGoogleUser);
+    prismaMock.authIdentity.create.mockResolvedValue({});
+
+    const session = await service.handleOAuthCallback({
+      provider: 'GITHUB',
+      providerUserId: 'gh-998877',
+      email: 'ana@gmail.com',
+      isEmailVerified: true,
+      displayName: 'ana-dev',
+    });
+
+    expect(prismaMock.user.create).not.toHaveBeenCalled();
+    expect(prismaMock.authIdentity.create).toHaveBeenCalledWith({
+      data: {
+        userId: existingGoogleUser.id,
+        provider: AuthProvider.GITHUB,
+        providerUserId: 'gh-998877',
+      },
+    });
+    expect(session.user.id).toBe(existingGoogleUser.id);
+  });
+
+  it('throws EMAIL_REQUIRED when OAuth provider returns no email', async () => {
+    await expect(
+      service.handleOAuthCallback({
+        provider: 'GITHUB',
+        providerUserId: 'gh-no-email',
+        displayName: 'Private User',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('OAuthStateService', () => {
+  const configMock = {
+    get: jest.fn((key: string) => {
+      if (key === 'JWT_SECRET') return 'test-secret-for-csrf';
+      if (key === 'FRONTEND_URL') return 'http://localhost:8081';
+      if (key === 'MOBILE_APP_SCHEME') return 'preciar';
+      return undefined;
+    }),
+  } as unknown as ConfigService;
+
+  const stateService = new OAuthStateService(configMock);
+
+  it('creates and verifies valid CSRF state with matching cookie nonce', () => {
+    const { state, nonce } = stateService.createState(
+      'http://localhost:8081/auth/callback',
+    );
+    const verified = stateService.verifyState(state, nonce);
+    expect(verified.redirectUri).toBe('http://localhost:8081/auth/callback');
+  });
+
+  it('accepts mobile deep link redirectUri matching MOBILE_APP_SCHEME', () => {
+    const { state, nonce } = stateService.createState('preciar://auth/callback');
+    const verified = stateService.verifyState(state, nonce);
+    expect(verified.redirectUri).toBe('preciar://auth/callback');
+  });
+
+  it('rejects tampered state or mismatched cookie nonce', () => {
+    const { state, nonce } = stateService.createState();
+    expect(() => stateService.verifyState(state, 'wrong-nonce')).toThrow(
+      UnauthorizedException,
+    );
+    expect(() => stateService.verifyState(`${state}tampered`, nonce)).toThrow(
+      UnauthorizedException,
     );
   });
 });
